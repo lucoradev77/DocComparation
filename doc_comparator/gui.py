@@ -10,10 +10,12 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QDragEnterEvent, QDropEvent
+from PyQt6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -50,6 +52,23 @@ FILE_FILTER = (
 )
 
 
+def _get_asset_path(filename: str) -> Path:
+    """Restituisce il percorso di un asset sia in sviluppo che dentro PyInstaller."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        base = Path(sys._MEIPASS)
+    else:
+        base = Path(__file__).resolve().parent.parent
+    return base / "assets" / filename
+
+
+def _load_app_icon() -> QIcon:
+    for name in ("icon.ico", "icon.png"):
+        p = _get_asset_path(name)
+        if p.exists():
+            return QIcon(str(p))
+    return QIcon()
+
+
 def _detect_engine_type(p1: Path, p2: Path) -> str:
     ext1 = p1.suffix.lower()
     ext2 = p2.suffix.lower()
@@ -60,6 +79,88 @@ def _detect_engine_type(p1: Path, p2: Path) -> str:
     if ext1 == ".xlsx" and ext2 == ".xlsx":
         return "xlsx"
     return "txt"
+
+
+class GuideDialog(QDialog):
+    """Finestra con informazioni autore e guida d'uso completa."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Guida d'uso — DocComparator")
+        self.resize(740, 620)
+        icon = _load_app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+
+        layout = QVBoxLayout(self)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        browser.setHtml(
+            """
+            <div style="font-family: 'Segoe UI', Arial, sans-serif; color: #1f2937; line-height: 1.5;">
+              <div style="background: #eff6ff; border-left: 4px solid #1d4ed8; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px;">
+                <div style="font-size: 17px; font-weight: 700; color: #1e3a8a;">
+                  Programma ideato da Luca Corallo - 2026
+                </div>
+                <div style="font-size: 13px; color: #374151; margin-top: 4px;">
+                  DocComparator — Utility per il confronto documenti con Revisioni reali e Commenti
+                </div>
+              </div>
+
+              <h2 style="color: #1d4ed8; font-size: 16px; margin-top: 12px;">A cosa serve</h2>
+              <p>
+                Capita spesso di modificare un documento (o ricevere una versione modificata) senza avere attivato
+                prima le <b>Revisioni</b> di Word, oppure di voler confrontare velocemente due versioni di un file
+                <b>Word (.docx)</b>, <b>PDF (.pdf)</b>, <b>Excel (.xlsx)</b> o <b>Testo (.txt, .md, .csv, .log)</b>.
+                DocComparator confronta il file <i>Origine</i> con il file <i>Modificato</i> ed evidenzia ogni variazione.
+              </p>
+
+              <h2 style="color: #1d4ed8; font-size: 16px; margin-top: 14px;">Cosa si riesce ad ottenere</h2>
+              <ul>
+                <li>
+                  <b>File Word (.docx) con Revisioni Word reali:</b> genera un 3° file oppure aggiorna direttamente il 2° file
+                  (con backup automatico <code>.bak</code>) attivando la modalità <i>Track Changes</i>.
+                  Aprendolo in Microsoft Word (scheda <b>Revisioni</b>), potrai vedere tutte le aggiunte e cancellazioni
+                  e scegliere per ciascuna se <b>Accettarla</b> o <b>Rifiutarla</b> (ripristinando il testo precedente).
+                </li>
+                <li>
+                  <b>Commenti automatici e personalizzati:</b> puoi inserire note automatiche con il testo precedente,
+                  commenti specifici per singola riga direttamente dalla tabella e un commento generale sul documento.
+                </li>
+                <li>
+                  <b>PDF annotato (.pdf):</b> evidenzia le righe aggiunte o modificate e inserisce note/commenti PDF
+                  sulle variazioni (incluse le righe eliminate).
+                </li>
+                <li>
+                  <b>Excel (.xlsx) annotato:</b> colora le celle aggiunte (verde), modificate (giallo) o rimosse (rosso)
+                  e inserisce veri <b>Commenti Excel</b> con il valore precedente e quello nuovo.
+                </li>
+                <li>
+                  <b>Conversione in Word con Revisioni e Report HTML:</b> anche confrontando due file TXT, PDF o Excel
+                  puoi esportare un riepilogo in <b>Word (.docx) con Revisioni</b> oppure un <b>Report HTML</b> autonomo.
+                </li>
+              </ul>
+
+              <h2 style="color: #1d4ed8; font-size: 16px; margin-top: 14px;">Come usarlo passo passo</h2>
+              <ol>
+                <li><b>Seleziona i file:</b> clicca su <i>Sfoglia...</i> per scegliere File 1 (Origine) e File 2 (Modificato),
+                    oppure trascinali da Esplora Risorse. Puoi anche cliccare su <i>Aggiungi a 'Invia a' di Explorer</i>
+                    per confrontare 2 file direttamente dal menu contestuale di Windows (Tasto destro &rarr; Invia a &rarr; DocComparator).</li>
+                <li><b>Confronta:</b> clicca <i>Confronta File</i> per vedere l'elenco delle variazioni e il dettaglio parola per parola.</li>
+                <li><b>Aggiungi commenti (opzionale):</b> scrivi eventuali note nella colonna <i>Commento personalizzato</i> o nel campo <i>Commento generale</i>.</li>
+                <li><b>Scegli dove salvare:</b> crea un <i>3° file</i> (consigliato) oppure <i>Modifica direttamente il 2° file</i> (mantenendo il backup <code>.bak</code>).</li>
+                <li><b>Applica ed apri:</b> clicca <i>Applica Revisioni / Salva Risultato</i> e poi <i>Apri file risultante</i> per rivedere tutto in Word, Excel, PDF o browser.</li>
+              </ol>
+            </div>
+            """
+        )
+        layout.addWidget(browser)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("Chiudi")
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)
 
 
 class DropLineEdit(QLineEdit):
@@ -92,6 +193,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("DocComparator — Confronto Documenti con Revisioni e Commenti")
         self.resize(1100, 780)
+        icon = _load_app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
 
         self.current_diff: Optional[DiffResult] = None
         self.last_output_path: Optional[Path] = None
@@ -110,6 +214,20 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setSpacing(10)
+
+        # --- Barra superiore con titolo e pulsante Guida d'uso ---
+        top_bar = QHBoxLayout()
+        title_lbl = QLabel("<b>DocComparator</b> — Confronto Word, PDF, TXT ed Excel con Revisioni e Commenti")
+        title_lbl.setStyleSheet("font-size: 13px; color: #1e293b;")
+        top_bar.addWidget(title_lbl)
+        top_bar.addStretch(1)
+        self.btn_guide = QPushButton("?  Guida d'uso")
+        self.btn_guide.setStyleSheet(
+            "font-weight: bold; padding: 5px 12px; background-color: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 4px;"
+        )
+        self.btn_guide.clicked.connect(self._show_guide)
+        top_bar.addWidget(self.btn_guide)
+        root.addLayout(top_bar)
 
         # --- Sezione selezione file ---
         files_group = QGroupBox("1. Seleziona i due file da confrontare (puoi anche trascinarli qui da Explorer)")
@@ -492,6 +610,10 @@ class MainWindow(QMainWindow):
         self.btn_open_last.setEnabled(True)
         QMessageBox.information(self, "Report HTML", f"Report salvato in:\n{saved}")
 
+    def _show_guide(self) -> None:
+        dlg = GuideDialog(self)
+        dlg.exec()
+
     def _open_last_output(self) -> None:
         if self.last_output_path and self.last_output_path.exists():
             os.startfile(str(self.last_output_path))
@@ -505,9 +627,12 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Errore", f"Cartella SendTo non trovata:\n{sendto_dir}")
             return
 
-        main_script = Path(__file__).resolve().parent.parent / "main.py"
         bat_path = sendto_dir / "DocComparator.bat"
-        bat_content = f'@echo off\nstart "" "{sys.executable}" "{main_script}" %*\n'
+        if getattr(sys, "frozen", False):
+            bat_content = f'@echo off\nstart "" "{sys.executable}" %*\n'
+        else:
+            main_script = Path(__file__).resolve().parent.parent / "main.py"
+            bat_content = f'@echo off\nstart "" "{sys.executable}" "{main_script}" %*\n'
         try:
             bat_path.write_text(bat_content, encoding="utf-8")
             QMessageBox.information(
@@ -522,6 +647,9 @@ class MainWindow(QMainWindow):
 
 def run_gui(initial_files: Optional[list[str]] = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
+    icon = _load_app_icon()
+    if not icon.isNull():
+        app.setWindowIcon(icon)
     win = MainWindow(initial_files=initial_files)
     win.show()
     return app.exec()
