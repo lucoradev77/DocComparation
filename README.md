@@ -10,8 +10,8 @@ Utility desktop per Windows (realizzata in Python e PyQt6) per confrontare due v
 
 Non serve avere Python installato: puoi scaricare direttamente l'eseguibile standalone dalla pagina delle Release:
 
-- **Ultima Release (`v1.0.0`):** [DocComparator v1.0.0](https://github.com/lucoradev77/DocComparation/releases/tag/v1.0.0)
-- **Download diretto:** [DocComparator.exe](https://github.com/lucoradev77/DocComparation/releases/download/v1.0.0/DocComparator.exe)
+- **Ultima Release (`v1.1.0`):** [DocComparator v1.1.0](https://github.com/lucoradev77/DocComparation/releases/tag/v1.1.0)
+- **Download diretto:** [DocComparator.exe](https://github.com/lucoradev77/DocComparation/releases/download/v1.1.0/DocComparator.exe)
 
 ---
 
@@ -32,6 +32,9 @@ Con **DocComparator** puoi:
   - Confronta foglio per foglio e cella per cella, evidenziando le celle aggiunte (verde), modificate (giallo) e rimosse (rosso) e inserendo veri **Commenti Excel** con il valore precedente, il nuovo valore e le tue note.
 - **Testo (`.txt`, `.md`, `.csv`, `.log`, ecc.):**
   - Confronta riga per riga e consente di esportare anche un file **Word `.docx` con Revisioni** oppure un **Report HTML** autonomo.
+- **Modalità File Singolo (Snapshot / `.bak` / Revisioni interne):**
+  - Se selezioni un solo file, DocComparator cerca automaticamente un backup `.bak` adiacente oppure uno **Snapshot locale** salvato in precedenza (`Salva Snapshot base`), oppure ispeziona eventuali revisioni Word (`w:ins`/`w:del`) già presenti nel `.docx`.
+  - Permette anche di **attivare le Revisioni Word** (`<w:trackRevisions/>`) su un singolo `.docx` per tracciare le modifiche future.
 - **Integrazione con Esplora Risorse ("Invia a"):**
   - Dal pulsante **"Aggiungi a 'Invia a' di Explorer"** puoi creare un collegamento nel menu contestuale di Windows: seleziona 2 file in Explorer → tasto destro → **Invia a** → **DocComparator**.
 - **Guida d'uso integrata:**

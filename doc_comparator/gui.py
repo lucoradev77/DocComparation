@@ -39,12 +39,15 @@ from .engines.docx_engine import (
     apply_docx_revisions,
     compare_docx,
     create_docx_revisions_from_diff,
+    enable_docx_track_changes_only,
+    inspect_embedded_docx_revisions,
 )
 from .engines.pdf_engine import compare_pdf, export_annotated_pdf
 from .engines.txt_engine import compare_txt
 from .engines.xlsx_engine import apply_xlsx_revisions, compare_xlsx
 from .html_report import export_html_report
 from .models import CompareOptions, DiffKind, DiffResult, OutputMode
+from .versioning import find_previous_version, save_snapshot
 
 FILE_FILTER = (
     "Tutti i documenti supportati (*.docx *.pdf *.txt *.md *.csv *.log *.xlsx);;"
@@ -141,6 +144,21 @@ class GuideDialog(QDialog):
                 </li>
               </ul>
 
+              <h2 style="color: #1d4ed8; font-size: 16px; margin-top: 14px;">Modalità File Singolo (Versioning &amp; Snapshot)</h2>
+              <p>
+                Se hai <b>un solo file</b>, un normale file Word salvato localmente senza Revisioni non conserva al suo
+                interno il testo precedente (a meno che non sia su OneDrive/SharePoint con Cronologia versioni).
+                In modalità <b>File singolo</b>, DocComparator cerca automaticamente:
+              </p>
+              <ul>
+                <li>Un backup <code>.bak</code> adiacente o uno <b>Snapshot locale</b> salvato in precedenza con il pulsante <i>Salva Snapshot base</i>;</li>
+                <li>Eventuali <b>revisioni interne</b> (<code>w:ins</code> / <code>w:del</code>) già presenti nel file Word.</li>
+              </ul>
+              <p>
+                Se non esiste ancora una versione precedente, puoi usare <b>Salva Snapshot base</b> prima di modificare il file
+                oppure <b>Attiva Revisioni Word</b> per registrare tutte le modifiche future.
+              </p>
+
               <h2 style="color: #1d4ed8; font-size: 16px; margin-top: 14px;">Come usarlo passo passo</h2>
               <ol>
                 <li><b>Seleziona i file:</b> clicca su <i>Sfoglia...</i> per scegliere File 1 (Origine) e File 2 (Modificato),
@@ -203,9 +221,13 @@ class MainWindow(QMainWindow):
         self._build_ui()
 
         if initial_files:
-            if len(initial_files) >= 1:
+            if len(initial_files) == 1:
+                self.radio_mode_single.setChecked(True)
+                self.mod_edit.setText(initial_files[0])
+                self._on_input_mode_changed()
+                self.run_compare()
+            elif len(initial_files) >= 2:
                 self.src_edit.setText(initial_files[0])
-            if len(initial_files) >= 2:
                 self.mod_edit.setText(initial_files[1])
                 self.run_compare()
 
@@ -230,20 +252,33 @@ class MainWindow(QMainWindow):
         root.addLayout(top_bar)
 
         # --- Sezione selezione file ---
-        files_group = QGroupBox("1. Seleziona i due file da confrontare (puoi anche trascinarli qui da Explorer)")
+        files_group = QGroupBox("1. Selezione file (puoi anche trascinarli qui da Explorer)")
         files_layout = QVBoxLayout(files_group)
 
-        row1 = QHBoxLayout()
+        input_mode_row = QHBoxLayout()
+        self.radio_mode_two = QRadioButton("Confronta 2 file (Origine + Modificato)")
+        self.radio_mode_two.setChecked(True)
+        self.radio_mode_single = QRadioButton("File singolo (Snapshot / .bak / Revisioni interne)")
+        self.radio_mode_two.toggled.connect(self._on_input_mode_changed)
+        input_mode_row.addWidget(self.radio_mode_two)
+        input_mode_row.addWidget(self.radio_mode_single)
+        input_mode_row.addStretch(1)
+        files_layout.addLayout(input_mode_row)
+
+        self.row1_widget = QWidget()
+        row1 = QHBoxLayout(self.row1_widget)
+        row1.setContentsMargins(0, 0, 0, 0)
         row1.addWidget(QLabel("File 1 (Origine):"))
         self.src_edit = DropLineEdit("Seleziona o trascina il file originale...")
         row1.addWidget(self.src_edit, 1)
         btn_src = QPushButton("Sfoglia...")
         btn_src.clicked.connect(lambda: self._browse_file(self.src_edit, "Seleziona file Origine"))
         row1.addWidget(btn_src)
-        files_layout.addLayout(row1)
+        files_layout.addWidget(self.row1_widget)
 
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("File 2 (Modificato):"))
+        self.lbl_mod_file = QLabel("File 2 (Modificato):")
+        row2.addWidget(self.lbl_mod_file)
         self.mod_edit = DropLineEdit("Seleziona o trascina il file con le modifiche...")
         row2.addWidget(self.mod_edit, 1)
         btn_mod = QPushButton("Sfoglia...")
@@ -257,9 +292,21 @@ class MainWindow(QMainWindow):
         self.btn_compare.clicked.connect(self.run_compare)
         actions_row.addWidget(self.btn_compare)
 
-        btn_swap = QPushButton("Scambia Origine <-> Modificato")
-        btn_swap.clicked.connect(self._swap_files)
-        actions_row.addWidget(btn_swap)
+        self.btn_swap = QPushButton("Scambia Origine <-> Modificato")
+        self.btn_swap.clicked.connect(self._swap_files)
+        actions_row.addWidget(self.btn_swap)
+
+        self.btn_snapshot = QPushButton("Salva Snapshot base")
+        self.btn_snapshot.setToolTip(
+            "Salva una copia locale di riferimento di questo file per poterlo confrontare in futuro come file singolo"
+        )
+        self.btn_snapshot.clicked.connect(self._save_single_snapshot)
+        actions_row.addWidget(self.btn_snapshot)
+
+        self.btn_enable_tc = QPushButton("Attiva Revisioni Word")
+        self.btn_enable_tc.setToolTip("Attiva Track Changes sul file .docx selezionato per tracciare le modifiche future")
+        self.btn_enable_tc.clicked.connect(self._enable_track_changes_single)
+        actions_row.addWidget(self.btn_enable_tc)
 
         self.chk_ignore_ws = QCheckBox("Ignora differenze di spazi")
         actions_row.addWidget(self.chk_ignore_ws)
@@ -374,6 +421,56 @@ class MainWindow(QMainWindow):
         if path:
             target_edit.setText(path)
 
+    def _on_input_mode_changed(self) -> None:
+        single = self.radio_mode_single.isChecked()
+        self.row1_widget.setVisible(not single)
+        self.btn_swap.setVisible(not single)
+        self.lbl_mod_file.setText("File da analizzare:" if single else "File 2 (Modificato):")
+        self.btn_compare.setText("Analizza File Singolo" if single else "Confronta File")
+
+    def _save_single_snapshot(self) -> None:
+        p = Path(self.mod_edit.text().strip())
+        if not p.is_file():
+            QMessageBox.warning(self, "File mancante", "Seleziona prima un file nel campo principale.")
+            return
+        try:
+            snap = save_snapshot(p)
+            QMessageBox.information(
+                self,
+                "Snapshot salvato",
+                f"Copia di riferimento salvata in:\n{snap}\n\n"
+                "Dopo aver modificato il file, ti basterà selezionare questo singolo file in modalità 'File singolo' per confrontarlo automaticamente!",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Errore Snapshot", f"Impossibile salvare lo snapshot:\n{exc}")
+
+    def _enable_track_changes_single(self) -> None:
+        p = Path(self.mod_edit.text().strip())
+        if not p.is_file() or p.suffix.lower() != ".docx":
+            QMessageBox.warning(self, "File non valido", "Seleziona un file Word (.docx) valido.")
+            return
+        opts = self._collect_options()
+        custom_comments = self._collect_custom_comments()
+        out_path: Optional[Path] = None
+        if opts.output_mode == OutputMode.THIRD_FILE:
+            out_path = self._ask_third_file_path(
+                make_default_output_path(p, "_revisioni_attive", ".docx"),
+                "Word (*.docx)",
+            )
+            if out_path is None:
+                return
+        try:
+            saved = enable_docx_track_changes_only(p, out_path, opts, custom_comments)
+            self.last_output_path = saved
+            self.btn_open_last.setEnabled(True)
+            QMessageBox.information(
+                self,
+                "Revisioni Word attivate",
+                f"File salvato con Track Changes attivi:\n{saved}",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Errore", f"Impossibile attivare le revisioni:\n{exc}")
+
     def _swap_files(self) -> None:
         a = self.src_edit.text()
         b = self.mod_edit.text()
@@ -401,13 +498,52 @@ class MainWindow(QMainWindow):
         return comments
 
     def run_compare(self) -> None:
-        p1 = Path(self.src_edit.text().strip())
-        p2 = Path(self.mod_edit.text().strip())
-        if not p1.is_file() or not p2.is_file():
-            QMessageBox.warning(self, "File mancanti", "Seleziona entrambi i file (Origine e Modificato).")
-            return
-
         opts = self._collect_options()
+        p2 = Path(self.mod_edit.text().strip())
+
+        if self.radio_mode_single.isChecked():
+            if not p2.is_file():
+                QMessageBox.warning(self, "File mancante", "Seleziona il file da analizzare.")
+                return
+            prev = find_previous_version(p2)
+            if prev is not None:
+                p1 = prev
+                self.src_edit.setText(str(p1))
+                prefix_info = f"[Versione precedente trovata: {p1.name}]  "
+            elif p2.suffix.lower() == ".docx":
+                try:
+                    res = inspect_embedded_docx_revisions(p2)
+                except Exception as exc:
+                    QMessageBox.critical(self, "Errore analisi", f"Impossibile analizzare il file:\n{exc}")
+                    return
+                self._populate_diff_table(res)
+                if not res.has_changes:
+                    self.preview_browser.setHtml(
+                        "<div style='font-family:Segoe UI; font-size:13px; color:#334155;'>"
+                        "<b>Nessuna versione precedente (.bak / snapshot) e nessuna revisione interna trovata.</b><br><br>"
+                        "Un normale file <code>.docx</code> salvato in locale senza Revisioni non conserva il testo precedente al suo interno "
+                        "(a meno che non si trovi su OneDrive/SharePoint con Cronologia versioni).<br><br>"
+                        "Puoi comunque:<br>"
+                        "• Cliccare <b>Salva Snapshot base</b> prima di modificarlo, così al prossimo controllo basterà questo singolo file;<br>"
+                        "• Oppure cliccare <b>Attiva Revisioni Word</b> per attivare Track Changes per le modifiche future."
+                        "</div>"
+                    )
+                return
+            else:
+                QMessageBox.information(
+                    self,
+                    "Nessuna versione precedente trovata",
+                    "Per questo file non esiste ancora uno snapshot o un backup (.bak) locale.\n\n"
+                    "Clicca 'Salva Snapshot base' prima di modificarlo, oppure usa la modalità a 2 file.",
+                )
+                return
+        else:
+            prefix_info = ""
+            p1 = Path(self.src_edit.text().strip())
+            if not p1.is_file() or not p2.is_file():
+                QMessageBox.warning(self, "File mancanti", "Seleziona entrambi i file (Origine e Modificato).")
+                return
+
         ftype = _detect_engine_type(p1, p2)
 
         try:
@@ -423,6 +559,11 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Errore di confronto", f"Impossibile confrontare i file:\n{exc}")
             return
 
+        if prefix_info:
+            res.summary = prefix_info + res.summary
+        self._populate_diff_table(res)
+
+    def _populate_diff_table(self, res: DiffResult) -> None:
         self.current_diff = res
         stats = res.stats()
         self.summary_label.setText(
@@ -463,7 +604,7 @@ class MainWindow(QMainWindow):
         if self.table.rowCount() > 0:
             self.table.selectRow(0)
         else:
-            self.preview_browser.setHtml("<i>Nessuna differenza rilevata tra i due file.</i>")
+            self.preview_browser.setHtml("<i>Nessuna differenza rilevata.</i>")
 
     def _on_row_selected(self, row: int, _col: int, _prev_row: int, _prev_col: int) -> None:
         if row < 0 or self.current_diff is None:
@@ -511,7 +652,10 @@ class MainWindow(QMainWindow):
                     )
                     if out_path is None:
                         return
-                saved = apply_docx_revisions(res.source_path, res.modified_path, out_path, opts, custom_comments)
+                if res.source_path == res.modified_path:
+                    saved = enable_docx_track_changes_only(res.modified_path, out_path, opts, custom_comments)
+                else:
+                    saved = apply_docx_revisions(res.source_path, res.modified_path, out_path, opts, custom_comments)
             elif res.file_type == "pdf":
                 out_path = None
                 if opts.output_mode == OutputMode.THIRD_FILE:
@@ -574,7 +718,10 @@ class MainWindow(QMainWindow):
             return
         try:
             if res.file_type == "docx":
-                saved = apply_docx_revisions(res.source_path, res.modified_path, out_path, opts, custom_comments)
+                if res.source_path == res.modified_path:
+                    saved = enable_docx_track_changes_only(res.modified_path, out_path, opts, custom_comments)
+                else:
+                    saved = apply_docx_revisions(res.source_path, res.modified_path, out_path, opts, custom_comments)
             else:
                 saved = create_docx_revisions_from_diff(res, out_path, opts, custom_comments)
         except Exception as exc:

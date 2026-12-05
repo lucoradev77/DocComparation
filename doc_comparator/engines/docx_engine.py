@@ -554,3 +554,102 @@ def create_docx_revisions_from_diff(
     target.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(target))
     return target
+
+
+def inspect_embedded_docx_revisions(docx_path: str | Path) -> DiffResult:
+    """
+    Ispeziona un singolo file .docx per rilevare eventuali revisioni Word (<w:ins> / <w:del>)
+    già presenti all'interno del documento.
+    """
+    p = Path(docx_path)
+    doc = Document(str(p))
+
+    items: list[DiffItem] = []
+    idx = 1
+
+    for p_idx, para in enumerate(doc.paragraphs, start=1):
+        p_el = para._p
+        ins_texts = [
+            "".join(t.text or "" for t in ins.findall(".//w:t", namespaces={"w": W_NS}))
+            for ins in p_el.findall(".//w:ins", namespaces={"w": W_NS})
+        ]
+        del_texts = [
+            "".join(t.text or "" for t in d.findall(".//w:delText", namespaces={"w": W_NS}))
+            for d in p_el.findall(".//w:del", namespaces={"w": W_NS})
+        ]
+        ins_str = " ".join(s for s in ins_texts if s)
+        del_str = " ".join(s for s in del_texts if s)
+        if not ins_str and not del_str:
+            continue
+
+        if ins_str and del_str:
+            kind = DiffKind.REPLACE
+        elif ins_str:
+            kind = DiffKind.INSERT
+        else:
+            kind = DiffKind.DELETE
+
+        items.append(
+            DiffItem(
+                index=idx,
+                kind=kind,
+                location=f"Paragrafo {p_idx} (revisione interna)",
+                old_text=del_str,
+                new_text=ins_str,
+            )
+        )
+        idx += 1
+
+    track_on = doc.settings.element.find(qn("w:trackRevisions")) is not None
+    state_lbl = "attive" if track_on else "disattivate"
+    summary = (
+        f"Revisioni interne trovate in '{p.name}': {len(items)} "
+        f"(Track Changes attualmente {state_lbl})."
+    )
+    return DiffResult(source_path=p, modified_path=p, file_type="docx", items=items, summary=summary)
+
+
+def enable_docx_track_changes_only(
+    docx_path: str | Path,
+    output_path: Optional[str | Path] = None,
+    options: Optional[CompareOptions] = None,
+    custom_comments_by_location: Optional[dict[str, str]] = None,
+) -> Path:
+    """
+    Attiva <w:trackRevisions/> su un singolo file .docx (e opzionalmente aggiunge commenti)
+    senza alterarne il testo, salvando in un nuovo file o modificando il file stesso.
+    """
+    opts = options or CompareOptions()
+    src = Path(docx_path)
+
+    if opts.output_mode == OutputMode.MODIFY_SECOND:
+        target = src
+        if opts.backup_second_file:
+            shutil.copy2(src, src.with_suffix(src.suffix + ".bak"))
+    else:
+        target = Path(output_path) if output_path else make_default_output_path(src, "_revisioni_attive", ".docx")
+
+    doc = Document(str(src))
+    if opts.enable_track_changes:
+        _enable_track_revisions(doc)
+
+    custom_map = custom_comments_by_location or {}
+    author = opts.author or "DocComparator"
+
+    # Eventuali commenti personalizzati sulle revisioni interne rilevate ("Paragrafo N (revisione interna)")
+    for loc, note in custom_map.items():
+        if not note.strip():
+            continue
+        for token in loc.split():
+            if token.isdigit():
+                p_num = int(token)
+                if 1 <= p_num <= len(doc.paragraphs):
+                    _attach_comment_to_paragraph(doc, doc.paragraphs[p_num - 1], note.strip(), author)
+                break
+
+    if opts.global_comment.strip() and doc.paragraphs:
+        _attach_comment_to_paragraph(doc, doc.paragraphs[0], opts.global_comment.strip(), author)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(target))
+    return target

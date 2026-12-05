@@ -14,12 +14,15 @@ from doc_comparator.engines.docx_engine import (
     apply_docx_revisions,
     compare_docx,
     create_docx_revisions_from_diff,
+    enable_docx_track_changes_only,
+    inspect_embedded_docx_revisions,
 )
 from doc_comparator.engines.pdf_engine import compare_pdf, export_annotated_pdf
 from doc_comparator.engines.txt_engine import compare_txt
 from doc_comparator.engines.xlsx_engine import apply_xlsx_revisions, compare_xlsx
 from doc_comparator.html_report import export_html_report
 from doc_comparator.models import CompareOptions, OutputMode
+from doc_comparator.versioning import find_previous_version, save_snapshot
 
 
 def test_docx_compare_and_revisions_third_file(tmp_path: Path) -> None:
@@ -194,3 +197,46 @@ def test_xlsx_compare_and_annotated_export(tmp_path: Path) -> None:
     assert ws_check["C1"].comment is not None
     assert ws_check["D1"].comment is not None
     wb_check.close()
+
+
+def test_single_file_snapshot_and_embedded_revisions(tmp_path: Path) -> None:
+    src = tmp_path / "doc.docx"
+    d = Document()
+    d.add_paragraph("Versione iniziale del documento.")
+    d.save(str(src))
+
+    # Salva snapshot prima della modifica
+    snap = save_snapshot(src)
+    assert snap.exists()
+    assert find_previous_version(src) == snap
+
+    # Modifica il file in locale senza Track Changes
+    d2 = Document()
+    d2.add_paragraph("Versione aggiornata del documento.")
+    d2.save(str(src))
+
+    # Confronta il file singolo con lo snapshot trovato automaticamente
+    prev = find_previous_version(src)
+    assert prev is not None
+    out = apply_docx_revisions(prev, src, tmp_path / "doc_rev.docx", CompareOptions(enable_track_changes=True))
+    assert out.exists()
+
+    # Ispeziona le revisioni interne del file risultante come file singolo
+    embedded = inspect_embedded_docx_revisions(out)
+    assert embedded.has_changes
+    assert len(embedded.change_items) == 1
+
+    # Attiva solo Track Changes + commento su un file singolo semplice
+    plain = tmp_path / "plain.docx"
+    dp = Document()
+    dp.add_paragraph("Paragrafo da tracciare.")
+    dp.save(str(plain))
+
+    enabled_out = enable_docx_track_changes_only(
+        plain,
+        tmp_path / "plain_tc.docx",
+        CompareOptions(enable_track_changes=True, global_comment="Revisioni attivate"),
+    )
+    with zipfile.ZipFile(enabled_out, "r") as zf:
+        assert "w:trackRevisions" in zf.read("word/settings.xml").decode("utf-8")
+        assert "word/comments.xml" in zf.namelist()
